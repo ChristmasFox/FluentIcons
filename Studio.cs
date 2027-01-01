@@ -183,16 +183,12 @@ partial class Studio {
  static Image Pic(string f,int n){return new Image{Source=Bitmap(f,n*2),Height=n,Width=n,Stretch=Stretch.Uniform,ToolTip=f};}
  static void Library(){
  files=Directory.Exists(lib)?Directory.GetFiles(lib,"*.ico",SearchOption.AllDirectories).ToList():new List<string>();
- if(Directory.Exists(OnlineDir)){
- var known=new HashSet<string>(files.Select(x=>P.GetFileName(x)),StringComparer.OrdinalIgnoreCase);
- foreach(var dir in new DirectoryInfo(OnlineDir).GetDirectories().OrderByDescending(x=>x.LastWriteTimeUtc))
- foreach(var icon in Directory.GetFiles(dir.FullName,"*.ico"))if(known.Add(P.GetFileName(icon)))files.Add(icon);
- }
+ AppendOnline();
  map.Clear();
 
 
  foreach(var f in files){var k=P.GetFileNameWithoutExtension(f).Replace(".icon","");if(!map.ContainsKey(k))map[k]=f;}
- if(File.Exists(data+"/rules.xml"))foreach(var x in XElement.Load(data+"/rules.xml").Elements())map[(string)x.Attribute("name")]=(string)x.Attribute("file");
+ if(File.Exists(data+"/rules.xml"))foreach(var x in XElement.Load(data+"/rules.xml").Elements())map[(string)x.Attribute("name")]=UpdatedPath((string)x.Attribute("file"));
  }
  static string Read(string path,out string display){
  dynamic l=shell.CreateShortcut(path);try{string old=l.IconLocation;display=string.IsNullOrWhiteSpace(old)||old.StartsWith(",")?(string)l.TargetPath:old;return old;}finally{Marshal.ReleaseComObject(l);}}
@@ -223,7 +219,7 @@ partial class Studio {
  groups+="|HWiNFO=HWiNFO®,HWiNFO64,HWiNFO32|Keeper Password Manager=Keeper® Password Manager|火绒安全软件=HipsMain,Huorong|雷神加速器=Leigod,Leigod Accelerator|AK加速器=AKAccelerator|Geek Uninstaller=Geek 卸载,geek";foreach(string group in groups.Split('|')){var pair=group.Split('=');foreach(var alias in pair[1].Split(','))aliases[alias]=pair[0];}
  foreach(var rule in Rules().Elements()){
  string target=(string)rule.Attribute("target"),icon=(string)rule.Attribute("file");
- if(!string.IsNullOrEmpty(target)&&!P.GetFileName(target).Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(icon))learned[target]=icon;}}
+ if(!string.IsNullOrEmpty(target)&&!P.GetFileName(target).Equals("explorer.exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(icon))learned[target]=UpdatedPath(icon);}}
  static string Lookup(string key){
  if(string.IsNullOrWhiteSpace(key))return null;string icon,alias;key=key.Trim();
  if(aliases.TryGetValue(key,out alias)&&map.TryGetValue(alias,out icon)&&File.Exists(icon))return icon;
@@ -247,7 +243,7 @@ partial class Studio {
  foreach(var p in Directory.GetFiles(folder,"*.lnk")){
  try{var a=new Item{path=p,name=P.GetFileNameWithoutExtension(p)};a.old=Read(p,out a.icon);
  a.game=Game(a);a.queued=a.game&&File.Exists(OverrideFile(a)+".pending");string m=a.game?null:Artwork(a);if(m!=null&&File.Exists(m)&&!string.Equals(m+",0",a.old,StringComparison.OrdinalIgnoreCase)&&!File.Exists(a.old.Split(',')[0].EndsWith(".ico",StringComparison.OrdinalIgnoreCase)?a.old.Split(',')[0]:""))a.next=m;
- items.Add(a);}catch{errors++;}}
+ SuggestVersion(a);items.Add(a);}catch{errors++;}}
  items=items.OrderByDescending(a=>a.next!=null).ThenBy(a=>a.name).ToList();
  info.Text=folder+"     ·     "+items.Count+" 个快捷方式     ·     "+files.Count.ToString("N0")+" 个本地图标"+(errors>0?"     ·     "+errors+" 个读取失败":"");Draw();
  }

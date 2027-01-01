@@ -24,8 +24,9 @@ partial class Studio {
         public override string ToString(){return Path.GetFileNameWithoutExtension(path);}
     }
     static HttpClient GitClient(string token){
+        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
         var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false});
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("FluentIcons/0.9.5");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("FluentIcons/1.0.0");
         if(token!="")http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",token);
         http.Timeout=TimeSpan.FromSeconds(40);
         http.MaxResponseContentBufferSize=8388608;
@@ -72,50 +73,84 @@ partial class Studio {
         }
     }
     static void OnlineGallery(){
-        var dlg=new Window{Owner=win,Title="GitHub 在线图库",Width=590,Height=610,WindowStartupLocation=WindowStartupLocation.CenterOwner,FontFamily=win.FontFamily,Background=Color("#F6F7F9")};
+        var dlg=new Window{Owner=win,Title="Fluent Icons 1.0 · 在线图库",Width=740,Height=620,MinWidth=670,MinHeight=450,WindowStartupLocation=WindowStartupLocation.CenterOwner,FontFamily=win.FontFamily,Background=Color("#F6F7F9")};
         BindTheme(dlg);
         var root=new DockPanel{Margin=new Thickness(20)};dlg.Content=root;
-        var query=new TextBox{Padding=new Thickness(8),Margin=new Thickness(0,8,0,12),FontSize=15};
-        var message=Label("正在读取 "+Upstream+" / main …",13);message.TextWrapping=TextWrapping.Wrap;
-        var list=new ListBox{FontSize=15};var picture=new Image{Width=150,Height=150,Margin=new Thickness(8,32,8,20)};
-        var side=new StackPanel{Width=196};side.Children.Add(picture);
+        var message=Label("正在读取 "+Upstream+" / main …",13);message.TextWrapping=TextWrapping.Wrap;message.Margin=new Thickness(0,12,0,0);
+        var bar=new WrapPanel();var list=new ListBox{FontSize=15};
+        var query=new TextBox{Padding=new Thickness(8),Margin=new Thickness(0,12,0,12),FontSize=15,ToolTip="搜索 GitHub 正式图库"};
+        var side=new StackPanel{Width=205,Margin=new Thickness(12,0,0,0)};
+        var picture=new Image{Width=154,Height=154,Margin=new Thickness(8,30,8,18)};side.Children.Add(picture);
         var download=Btn("下载到本机",()=>{},true);side.Children.Add(download);download.IsEnabled=false;
-        var hint=Label("下载后加入本机匹配，已有本地图标优先。",13);hint.TextWrapping=TextWrapping.Wrap;hint.Margin=new Thickness(12);side.Children.Add(hint);
-        DockPanel.SetDock(query,Dock.Top);root.Children.Add(query);DockPanel.SetDock(message,Dock.Bottom);root.Children.Add(message);
+        var hint=Label("本地图标优先。更新和回退仅切换在线图库版本，快捷方式需另行应用。",13);hint.TextWrapping=TextWrapping.Wrap;hint.Margin=new Thickness(4,12,4,0);side.Children.Add(hint);
+        var match=Btn("在线匹配",()=>{},true);var update=Btn("增量更新",()=>{});var undo=Btn("回退上一批",()=>{});var stop=Btn("停止",()=>{});
+        foreach(var btn in new[]{match,update,undo,stop})bar.Children.Add(btn);
+        match.IsEnabled=update.IsEnabled=stop.IsEnabled=false;
+        DockPanel.SetDock(bar,Dock.Top);root.Children.Add(bar);
+        DockPanel.SetDock(query,Dock.Top);root.Children.Add(query);
+        DockPanel.SetDock(message,Dock.Bottom);root.Children.Add(message);
         DockPanel.SetDock(side,Dock.Right);root.Children.Add(side);root.Children.Add(list);
         GitInfo[] entries=new GitInfo[0];byte[] ready=null;bool changed=false;
+        var delay=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(400)};
+        System.Threading.CancellationTokenSource running=null;
         using(var http=GitClient("")){
-            Action filterList=()=>{var matches=entries.Where(x=>x.ToString().IndexOf(query.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToArray();
-                list.ItemsSource=matches;message.Text=matches.Length+" 个结果 · 选择图标查看预览";};
-            query.TextChanged+=(o,e)=>filterList();
-            var delay=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(400)};
-            list.SelectionChanged+=(o,e)=>{delay.Stop();ready=null;download.IsEnabled=false;picture.Source=null;if(list.SelectedItem!=null)delay.Start();};
-            dlg.Closed+=(o,e)=>delay.Stop();
-            delay.Tick+=async(o,e)=>{
-                delay.Stop();var selected=list.SelectedItem as GitInfo;ready=null;download.IsEnabled=false;picture.Source=null;
-                if(selected==null)return;
-                try{
-                    message.Text="读取 "+selected;
-                    var bytes=await FetchIcon(http,selected);if(list.SelectedItem!=selected)return;
-                    using(var ms=new MemoryStream(bytes))picture.Source=System.Windows.Media.Imaging.BitmapDecoder.Create(ms,System.Windows.Media.Imaging.BitmapCreateOptions.None,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames.Last();ready=bytes;download.IsEnabled=true;message.Text=selected+" · 已检查十档尺寸";
-                }catch(Exception ex){if(list.SelectedItem==selected)message.Text=ex.Message;}
+            Action filterList=()=>{
+                var matches=entries.Where(x=>x.ToString().IndexOf(query.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToArray();
+                list.ItemsSource=matches;message.Text=matches.Length+" 个结果 · 已订阅 "+Active(LoadState()).Count+" 个图标";
             };
-            download.Click+=(o,e)=>{
-                var entry=list.SelectedItem as GitInfo;if(ready==null||entry==null)return;
+            Action<bool> busyNow=b=>{
+                stop.IsEnabled=b;match.IsEnabled=update.IsEnabled=!b&&entries.Length>0;
+                query.IsEnabled=list.IsEnabled=undo.IsEnabled=!b;download.IsEnabled=!b&&ready!=null;
+            };
+            Func<GitInfo[],Task> install=async batch=>{
+                if(batch.Length==0){message.Text="没有需要下载的图标";return;}
+                if(batch.Length>1&&MessageBox.Show(dlg,"更新 "+batch.Length+" 枚图标？\n"+String.Join("、",batch.Take(10).Select(x=>x.ToString()))+(batch.Length>10?"…":""),"确认下载",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
+                delay.Stop();busyNow(true);running=new System.Threading.CancellationTokenSource();
                 try{
-                    string dir=Path.Combine(OnlineDir,entry.sha);Directory.CreateDirectory(dir);
-                    string path=Path.Combine(dir,entry+".ico");
-                    if(!File.Exists(path)){string temp=path+"."+Guid.NewGuid()+".tmp";File.WriteAllBytes(temp,ready);File.Move(temp,path);}
-                    Directory.SetLastWriteTimeUtc(dir,DateTime.UtcNow);
-                    changed=true;message.Text="已下载 "+entry+"，关闭窗口后刷新匹配";download.IsEnabled=false;
+                    int i=0;
+                    int n=await InstallBatch(batch,async entry=>{
+                        message.Text="正在下载 "+(++i)+" / "+batch.Length+" · "+entry;
+                        if(entry==list.SelectedItem&&ready!=null)return ready;
+                        return await FetchIcon(http,entry);
+                    },running.Token);
+                    changed|=n>0;message.Text="已切换 "+n+" 枚图标 · 关闭窗口后刷新待应用列表";
+                }catch(OperationCanceledException){message.Text="下载已停止，保留原版本";}
+                catch(Exception ex){message.Text="没有切换版本 · "+ex.Message;}
+                finally{running.Dispose();running=null;busyNow(false);}
+            };
+            stop.Click+=(s,e)=>{if(running!=null)running.Cancel();};
+            dlg.Closing+=(s,e)=>{if(running!=null){running.Cancel();e.Cancel=true;}};
+            query.TextChanged+=(s,e)=>filterList();
+            match.Click+=async(s,e)=>{try{await install(Plan(entries,false));}catch(Exception ex){message.Text=ex.Message;}};
+            update.Click+=async(s,e)=>{try{busyNow(true);message.Text="正在核对本地版本…";var delta=await Task.Run(()=>Plan(entries,true));busyNow(false);if(dlg.IsVisible)await install(delta);}catch(Exception ex){busyNow(false);message.Text=ex.Message;}};
+            undo.Click+=(s,e)=>{
+                try{
+                    var rootState=LoadState();
+                    if(rootState.Elements("snapshot").Count()<2){message.Text="暂无可回退版本";return;}
+                    if(MessageBox.Show(dlg,"撤回最近一次在线下载或更新？已应用的快捷方式不会立即改变。","回退在线图库",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)return;
+                    RevertBatch();changed=true;message.Text="已回退 · 当前订阅 "+Active(LoadState()).Count+" 枚";
                 }catch(Exception ex){message.Text=ex.Message;}
             };
-            dlg.Loaded+=async(o,e)=>{try{entries=await Catalog(http);filterList();query.Focus();}catch(Exception ex){message.Text=ex.Message;}};
+            list.SelectionChanged+=(s,e)=>{delay.Stop();ready=null;download.IsEnabled=false;picture.Source=null;if(list.SelectedItem!=null)delay.Start();};
+            dlg.Closed+=(s,e)=>delay.Stop();
+            delay.Tick+=async(s,e)=>{
+                delay.Stop();var selected=list.SelectedItem as GitInfo;if(selected==null)return;
+                try{
+                    message.Text="读取 "+selected;
+                    var cached=VersionPath(selected.ToString(),selected.sha);if(cached!=null&&BlobId(File.ReadAllBytes(cached))!=selected.sha)cached=null;
+                    var bytes=cached==null?await FetchIcon(http,selected):File.ReadAllBytes(cached);
+                    if(list.SelectedItem!=selected||running!=null)return;
+                    if(BlobId(bytes)!=selected.sha)throw new InvalidDataException("缓存损坏，请使用增量更新");
+                    using(var ms=new MemoryStream(bytes))picture.Source=System.Windows.Media.Imaging.BitmapDecoder.Create(ms,System.Windows.Media.Imaging.BitmapCreateOptions.None,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames.Last();
+                    ready=bytes;download.IsEnabled=true;message.Text=selected+" · "+selected.sha.Substring(0,8);
+                }catch(Exception ex){if(list.SelectedItem==selected)message.Text=ex.Message;}
+            };
+            download.Click+=async(s,e)=>{var entry=list.SelectedItem as GitInfo;if(entry!=null&&ready!=null)await install(new[]{entry});};
+            dlg.Loaded+=async(s,e)=>{try{entries=await Catalog(http);filterList();busyNow(false);query.Focus();}catch(Exception ex){message.Text="在线列表不可用，仍可回退 · "+ex.Message;}};
             dlg.ShowDialog();
         }
-        if(changed){Library();PrepareMatches();foreach(var item in items.Where(x=>!x.game&&!Custom(x)&&x.next==null))item.next=Artwork(item);Draw();}
+        if(changed)RefreshVersions();
     }
-
     internal static async Task<string> SubmitIcon(HttpClient http,string name,byte[] bytes){
         if(!SafeIconName(name)||name.Length>80||name.EndsWith(".ico",StringComparison.OrdinalIgnoreCase))throw new Exception("请填写合法应用名，不带扩展名");
         if(bytes.Length>1048576)throw new Exception("图标超过 1 MB");
@@ -139,7 +174,7 @@ partial class Studio {
         await Git(http,target+"/git/refs","POST",new{@ref="refs/heads/"+branch,sha=head.sha});
         string title="Add icon: "+name;
         await Git(http,target+"/contents/Icons/"+Uri.EscapeDataString(name)+".ico","PUT",new{message=title,branch=branch,content=Convert.ToBase64String(bytes)});
-        var pr=await Git(http,Repo+"pulls","POST",new{title=title,head=me.login+":"+branch,@base="main",body="Fluent Icons 0.9.5 · 单枚图标贡献。请审核来源、品牌辨识度、圆度和深浅背景下的显示效果。"});
+        var pr=await Git(http,Repo+"pulls","POST",new{title=title,head=me.login+":"+branch,@base="main",body="Fluent Icons 1.0.0 · 单枚图标贡献。请审核来源、品牌辨识度、圆度和深浅背景下的显示效果。"});
         return pr.html_url;
     }
     static void Contribute(Window owner,string initial,byte[] bytes){
