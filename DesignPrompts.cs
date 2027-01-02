@@ -9,7 +9,12 @@ static class DesignPrompts {
     }
 
     public static string Software(string subject) {
-        return "为" + subject + "重新设计图标。\n" + Read("Common") + "\n" + Read("Software");
+        return Software(subject, false);
+    }
+
+    public static string Software(string subject, bool gemini) {
+        var text = "为" + subject + "重新设计图标。\n" + Read("Common") + "\n" + Read("Software");
+        return gemini ? text + "\n" + Read("Gemini") : text;
     }
 
     public static string Game(string mode) {

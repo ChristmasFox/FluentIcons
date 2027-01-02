@@ -64,7 +64,7 @@ partial class Studio {
  }else{
  var form=new MultipartFormDataContent();body=form;url+="/images/edits";
  form.Add(new StringContent(c.Model),"model");form.Add(new StringContent(prompt),"prompt");form.Add(new StringContent("1024x1024"),"size");
- if(c.Kind==1)form.Add(new StringContent("png"),"output_format");
+ if(c.Kind==1){form.Add(new StringContent("png"),"output_format");form.Add(new StringContent("transparent"),"background");}
  int i=0;foreach(var png in new[]{original,reference}.Where(x=>x!=null)){
  var part=new ByteArrayContent(png);part.Headers.ContentType=new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
  form.Add(part,reference==null?"image":"image[]",i++==0?"source.png":"style.png");}}

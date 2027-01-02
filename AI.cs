@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -10,7 +10,52 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Web.Script.Serialization;
 partial class Studio {
- static string CreativeBrief(string subject){return DesignPrompts.Software(subject);}
+ static string CreativeBrief(string subject){return DesignPrompts.Software(subject,false);}
+ static string CreativeBrief(string subject,bool gemini){return DesignPrompts.Software(subject,gemini);}
+ public static BitmapSource ApplySoftPalette(BitmapSource src){
+ var b=new FormatConvertedBitmap(src,PixelFormats.Bgra32,null,0);
+ int w=b.PixelWidth,h=b.PixelHeight;byte[] pix=new byte[w*h*4];b.CopyPixels(pix,w*4,0);
+ for(int i=0;i<pix.Length;i+=4){
+ if(pix[i+3]==0)continue;
+ double B=pix[i],G=pix[i+1],R=pix[i+2];
+ double Y=0.213*R+0.715*G+0.072*B;
+ pix[i+2]=(byte)Math.Max(0,Math.Min(255,(int)Math.Round(((0.88*R+0.12*Y-127.5)*0.95+127.5)*0.99)));
+ pix[i+1]=(byte)Math.Max(0,Math.Min(255,(int)Math.Round(((0.88*G+0.12*Y-127.5)*0.95+127.5)*0.99)));
+ pix[i]=(byte)Math.Max(0,Math.Min(255,(int)Math.Round(((0.88*B+0.12*Y-127.5)*0.95+127.5)*0.99)));}
+ var wb=new WriteableBitmap(w,h,96,96,PixelFormats.Bgra32,null);
+ wb.WritePixels(new Int32Rect(0,0,w,h),pix,w*4,0);wb.Freeze();return wb;}
+ public static BitmapSource PrepareAiArt(BitmapSource src,bool removeSolidBg,bool applySoft){
+ var cur=src;
+ if(removeSolidBg){
+ var b=new FormatConvertedBitmap(cur,PixelFormats.Bgra32,null,0);
+ int w=b.PixelWidth,h=b.PixelHeight;byte[] pix=new byte[w*h*4];b.CopyPixels(pix,w*4,0);
+ int[] corners={0,w-1,(h-1)*w,h*w-1};
+ bool allOpaque=true;
+ foreach(int idx in corners)if(pix[idx*4+3]<240){allOpaque=false;break;}
+ if(allOpaque){
+ int bgB=pix[0],bgG=pix[1],bgR=pix[2];bool uniform=true;
+ foreach(int idx in corners){
+ int p=idx*4;
+ if(Math.Abs(pix[p]-bgB)+Math.Abs(pix[p+1]-bgG)+Math.Abs(pix[p+2]-bgR)>24){uniform=false;break;}}
+ if(uniform){
+ var visited=new bool[w*h];var q=new System.Collections.Generic.Queue<int>();
+ foreach(int idx in corners){visited[idx]=true;q.Enqueue(idx);}
+ while(q.Count>0){
+ int idx=q.Dequeue(),x=idx%w,y=idx/w,p=idx*4;
+ int dist=Math.Abs(pix[p]-bgB)+Math.Abs(pix[p+1]-bgG)+Math.Abs(pix[p+2]-bgR);
+ if(dist<=28){
+ pix[p+3]=0;
+ if(x>0&&!visited[idx-1]){visited[idx-1]=true;q.Enqueue(idx-1);}
+ if(x<w-1&&!visited[idx+1]){visited[idx+1]=true;q.Enqueue(idx+1);}
+ if(y>0&&!visited[idx-w]){visited[idx-w]=true;q.Enqueue(idx-w);}
+ if(y<h-1&&!visited[idx+w]){visited[idx+w]=true;q.Enqueue(idx+w);}
+ }else if(dist<=72){
+ int a=(dist-28)*255/44;
+ pix[p+3]=(byte)Math.Min(pix[p+3],Math.Max(0,Math.Min(255,a)));}}
+ var wb=new WriteableBitmap(w,h,96,96,PixelFormats.Bgra32,null);
+ wb.WritePixels(new Int32Rect(0,0,w,h),pix,w*4,0);wb.Freeze();cur=wb;}}}
+ if(applySoft)cur=ApplySoftPalette(cur);
+ return cur;}
  static string SavedArt(Item a){
  if(a.path==null)return null;
  string d=Path.Combine(data,"Redraw",Path.GetFileNameWithoutExtension(OverrideFile(a)));
@@ -40,9 +85,15 @@ partial class Studio {
  for(int j=0;j<2;j++){int n=j==0?124:32;var img=new Image{Width=n,Height=n,Margin=new Thickness(3),Stretch=Stretch.Uniform,Source=i==0?src:i==1?refArt:null};RenderOptions.SetBitmapScalingMode(img,BitmapScalingMode.HighQuality);pics[i*2+j]=img;box.Children.Add(img);}
  backgrounds[i]=new Border{Child=box,Padding=new Thickness(6),Background=Color("card"),Margin=new Thickness(4),CornerRadius=new CornerRadius(10)};gridAI.Children.Add(backgrounds[i]);}
  var row=new WrapPanel{Margin=new Thickness(0,10,0,8)};root.Children.Add(row);
- var note=Label(api.Model,13);row.Children.Add(Btn("AI 接口",()=>{ApiSettings(dlg);note.Text=api.Model;}));row.Children.Add(note); var prompt=new TextBox{Text=a.game?DesignPrompts.Game(null):CreativeBrief(name),TextWrapping=TextWrapping.Wrap,Height=74,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(0,8,0,6),Padding=new Thickness(6)};root.Children.Add(prompt);
+ var note=Label(api.Model,13);
+ string defaultBrief=a.game?DesignPrompts.Game(null):CreativeBrief(name,api.Gemini);
+ var prompt=new TextBox{Text=defaultBrief,TextWrapping=TextWrapping.Wrap,Height=74,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(0,8,0,6),Padding=new Thickness(6)};
+ var stripBg=Choice("纯色底自动去底",!a.game&&api.Gemini);
+ var softTone=Choice("应用柔和版调色 (88%)",!a.game&&api.Gemini);
+ row.Children.Add(Btn("AI 接口",()=>{bool wasDefault=prompt.Text==defaultBrief;ApiSettings(dlg);note.Text=api.Model;defaultBrief=a.game?DesignPrompts.Game(null):CreativeBrief(name,api.Gemini);if(wasDefault)prompt.Text=defaultBrief;if(!a.game){stripBg.IsChecked=api.Gemini;softTone.IsChecked=api.Gemini;}}));row.Children.Add(note);root.Children.Add(prompt);
  var options=new WrapPanel();root.Children.Add(options);
  var reference=Choice("同时提供图库稿作参考",false);reference.IsEnabled=refArt!=null;options.Children.Add(reference);
+ if(!a.game){options.Children.Add(stripBg);options.Children.Add(softTone);}
  bool light=false;options.Children.Add(Btn("切换预览底色",()=>{light=!light;foreach(var b in backgrounds){b.Background=light?Brushes.White:Brushes.Black;((TextBlock)((StackPanel)b.Child).Children[0]).Foreground=light?Brushes.Black:Brushes.White;}}));
  foreach(var input in new Control[]{prompt}){input.Background=Color("card");input.Foreground=Color("#202020");input.BorderBrush=Color("#536574");}var message=Label("",13,"#536574");message.TextWrapping=TextWrapping.Wrap;message.Margin=new Thickness(0,8,0,10);root.Children.Add(message);
  var actions=new WrapPanel();root.Children.Add(actions);
@@ -50,7 +101,7 @@ partial class Studio {
  var use=Btn("选用重绘稿",()=>{a.next=Remember(a,candidate);if(a.game)QueueGame(a,false);a.selected=true;a.manual=true;a.reason="AI 重绘";dlg.Close();owner.Close();},true);
  var save=Btn("导出 ICO",()=>{var f=new Microsoft.Win32.SaveFileDialog{Filter="多尺寸 ICO|*.ico",FileName=name+"-Fluent.ico"};if(f.ShowDialog(dlg)==true)File.Copy(candidate,f.FileName,true);});
  save.IsEnabled=use.IsEnabled=false;
- Action<byte[]> show=bytes=>{var img=ValidateArt(bytes);string warning=IconQuality.Source(img,a.game);bool circle=false;string file;if(a.game){using(var m=new MemoryStream(PngData(src)))using(var original=new System.Drawing.Bitmap(m))using(var r=new MemoryStream(bytes))using(var edited=new System.Drawing.Bitmap(r)){byte[] preview;string shape=Render.Choose(original);circle=shape=="c";file=SaveGame(Render.ExportGame(edited,shape,out preview));}}else file=EncodeIcon(img);IconQuality.CheckIco(File.ReadAllBytes(file),circle);var big=Bitmap(file,256);if(big==null)throw new Exception("图标编码失败");candidate=file;pics[4].Source=big;pics[5].Source=Bitmap(file,32);save.IsEnabled=use.IsEnabled=true;message.Text="已检查 10 种尺寸   ·   16 至 256 px   "+warning;};
+ Action<byte[]> show=bytes=>{var raw=ValidateArt(bytes);var img=a.game?raw:PrepareAiArt(raw,stripBg.IsChecked==true,softTone.IsChecked==true);string warning=IconQuality.Source(img,a.game);bool circle=false;string file;if(a.game){using(var m=new MemoryStream(PngData(src)))using(var original=new System.Drawing.Bitmap(m))using(var r=new MemoryStream(bytes))using(var edited=new System.Drawing.Bitmap(r)){byte[] preview;string shape=Render.Choose(original);circle=shape=="c";file=SaveGame(Render.ExportGame(edited,shape,out preview));}}else file=EncodeIcon(img);IconQuality.CheckIco(File.ReadAllBytes(file),circle);var big=Bitmap(file,256);if(big==null)throw new Exception("图标编码失败");candidate=file;pics[4].Source=big;pics[5].Source=Bitmap(file,32);save.IsEnabled=use.IsEnabled=true;message.Text="已检查 10 种尺寸   ·   16 至 256 px   "+warning;};
  message.Text="等待生成或导入";
  var import=Btn("导入 PNG",()=>{var f=new Microsoft.Win32.OpenFileDialog{Filter="PNG|*.png"};if(f.ShowDialog(dlg)==true)show(File.ReadAllBytes(f.FileName));});
  var run=Btn("开始重绘",()=>{},true);actions.Children.Add(run);actions.Children.Add(import);actions.Children.Add(save);actions.Children.Add(use);actions.Children.Add(Btn("贡献图标",()=>{if(candidate!=null&&running==null)Contribute(dlg,name,File.ReadAllBytes(candidate));else message.Text="请先生成或导入图标";}));

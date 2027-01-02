@@ -1,4 +1,4 @@
-﻿# Fluent Icons 1.0.0
+﻿# Fluent Icons 1.0.1
 
 用于浏览、匹配和批量更换 Windows 快捷方式图标，支持备份撤销、离线超分和可选的 AI 重绘。
 
@@ -27,7 +27,7 @@ Icons/assets 和 Icons/GameArt.png 提供可选的游戏匹配样本和高清稿
 
 ## 修改 AI 绘图要求
 
-在 Design 目录编辑 Common.md（通用几何与小尺寸要求）、Software.md（软件重绘与柔和配色）或 Game.md（游戏原画修复），保存为 UTF-8 后重新运行 build.ps1。三份模板会嵌入程序，发布时无需另带 Design 目录。
+在 Design 目录编辑 Common.md（通用几何与小尺寸要求）、Software.md（软件重绘与柔和配色）、Gemini.md（Gemini 图像编辑补充规范）或 Game.md（游戏原画修复），保存为 UTF-8 后重新运行 build.ps1。四份模板会嵌入程序，发布时无需另带 Design 目录。
 
 手动重绘可以在发送前编辑提示词。自动游戏修复按原图的取景方式追加裁切要求，修改模板会更新缓存键，下一次在线生成可能再次计费。接口只收到组合后的提示词和请求中所选的图片，不会读取整个仓库。配色与圆度提示不代替导出后的几何校验。
 
@@ -65,3 +65,9 @@ Icons/assets 和 Icons/GameArt.png 提供可选的游戏匹配样本和高清稿
 .\VersionTests.exe
 .\VersionTests.exe --live
 ```
+
+## 1.0.1 双引擎 AI 生图规范与社区审核预检
+
+- **OpenAI 主方案（推荐）**：`POST /v1/images/edits` 显式附加 `background=transparent` 与 `output_format=png`，保证原生透明 PNG 输出与最高风格一致性。
+- **Google Gemini 适配方案**：切换到 Gemini 图像编辑模型时，自动追加 `Design/Gemini.md` 规范（要求纯平单色背景、禁棋盘格与画布外投影、最多 2～3 块主色面、保留鲜明原色），并默认开启「纯色底自动去底」与「应用柔和版调色 (88%)」，将色感拉齐到统一基准。
+- **社区 PR 自动预检**：`Reviewed icon intake` 工作流在对已批准的 `icon/` PR 执行自动 Squash 合并前，会为尚未评论过最新提交的 `icon/` PR 自动发表一条只读预检报告（10 档 ICO 结构、256 px 主体占比、透明留白触边比、高饱和占比及深/浅背景 WCAG ≥ 3:1 可读性），辅助维护者快速人工审核。
